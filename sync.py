@@ -83,3 +83,83 @@ def search_contact(api_key: str, first_name: str, last_name: str) -> dict:
         return {"status": "ERROR", "email": None, "error": str(e)}
     except Exception as e:
         return {"status": "ERROR", "email": None, "error": str(e)}
+
+
+def write_report(stats: dict, not_found: list, multiple: list, errors: list) -> None:
+    lines = [
+        "# HubSpot Email Sync — Report\n",
+        f"**Totale righe elaborate:** {stats['total']}",
+        f"**Email trovate:** {stats['found']}",
+        f"**Non trovate (NOT_FOUND):** {stats['not_found']}",
+        f"**Multipli trovati (MULTIPLE_FOUND):** {stats['multiple']}",
+        f"**Errori API:** {stats['errors']}",
+        f"**Formato non valido:** {stats['invalid']}",
+        "",
+        "## Non trovati",
+    ]
+    for item in not_found:
+        lines.append(f"- Riga {item['row']}: {item['partecipante']}")
+    lines += ["", "## Multipli trovati"]
+    for item in multiple:
+        lines.append(f"- Riga {item['row']}: {item['partecipante']}")
+    lines += ["", "## Errori"]
+    for item in errors:
+        lines.append(f"- Riga {item['row']}: {item['partecipante']} — {item['error']}")
+
+    with open(REPORT_FILE, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+def main():
+    api_key = read_api_key(API_KEY_FILE)
+    rows = read_participants(INPUT_FILE)
+
+    wb = openpyxl.load_workbook(INPUT_FILE)
+    ws = wb.active
+    header = [cell.value for cell in ws[1]]
+    col_email = header.index("Email") + 1  # openpyxl è 1-based
+
+    stats = {"total": len(rows), "found": 0, "not_found": 0, "multiple": 0, "errors": 0, "invalid": 0}
+    not_found_list, multiple_list, error_list = [], [], []
+
+    request_count = 0
+    for row in rows:
+        partecipante = row["partecipante"] or ""
+        parsed = parse_name(str(partecipante))
+        if not parsed:
+            print(f"[WARN] Riga {row['row_index']}: formato non valido — '{partecipante}'")
+            stats["invalid"] += 1
+            continue
+
+        first_name, last_name = parsed
+        result = search_contact(api_key, first_name, last_name)
+        request_count += 1
+
+        if request_count % 10 == 0:
+            time.sleep(1)
+
+        if result["status"] == "FOUND":
+            ws.cell(row=row["row_index"], column=col_email).value = result["email"]
+            stats["found"] += 1
+            print(f"[OK] {first_name} {last_name} → {result['email']}")
+        elif result["status"] == "NOT_FOUND":
+            stats["not_found"] += 1
+            not_found_list.append({"row": row["row_index"], "partecipante": partecipante})
+            print(f"[NOT_FOUND] {first_name} {last_name}")
+        elif result["status"] == "MULTIPLE_FOUND":
+            stats["multiple"] += 1
+            multiple_list.append({"row": row["row_index"], "partecipante": partecipante})
+            print(f"[MULTIPLE] {first_name} {last_name}")
+        else:
+            stats["errors"] += 1
+            error_list.append({"row": row["row_index"], "partecipante": partecipante, "error": result["error"]})
+            print(f"[ERROR] {first_name} {last_name} — {result['error']}")
+
+    wb.save(OUTPUT_FILE)
+    write_report(stats, not_found_list, multiple_list, error_list)
+    print(f"\nDone. Output: {OUTPUT_FILE}, {REPORT_FILE}")
+    print(f"Trovate: {stats['found']} | Not found: {stats['not_found']} | Multiple: {stats['multiple']} | Errori: {stats['errors']}")
+
+
+if __name__ == "__main__":
+    main()
