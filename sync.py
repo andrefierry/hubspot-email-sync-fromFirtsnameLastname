@@ -7,6 +7,7 @@ API_KEY_FILE = "API_KEY.md"
 INPUT_FILE = "import.xlsx"
 OUTPUT_FILE = "import_completed.xlsx"
 REPORT_FILE = "sync_report.md"
+HUBSPOT_SEARCH_URL = "https://api.hubapi.com/crm/v3/objects/contacts/search"
 
 
 def read_api_key(path: str) -> str:
@@ -48,3 +49,37 @@ def read_participants(path: str) -> list[dict]:
             "email_cell": row[col_email],
         })
     return rows
+
+
+def search_contact(api_key: str, first_name: str, last_name: str) -> dict:
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+    body = {
+        "filterGroups": [
+            {
+                "filters": [
+                    {"propertyName": "firstname", "operator": "EQ", "value": first_name},
+                    {"propertyName": "lastname", "operator": "EQ", "value": last_name},
+                ]
+            }
+        ],
+        "properties": ["email", "firstname", "lastname"],
+        "limit": 100,
+    }
+    try:
+        resp = requests.post(HUBSPOT_SEARCH_URL, json=body, headers=headers, timeout=10)
+        resp.raise_for_status()
+        data = resp.json()
+        total = data.get("total", 0)
+        if total == 0:
+            return {"status": "NOT_FOUND", "email": None, "error": None}
+        if total > 1:
+            return {"status": "MULTIPLE_FOUND", "email": None, "error": None}
+        email = data["results"][0].get("properties", {}).get("email")
+        return {"status": "FOUND", "email": email, "error": None}
+    except requests.HTTPError as e:
+        return {"status": "ERROR", "email": None, "error": str(e)}
+    except Exception as e:
+        return {"status": "ERROR", "email": None, "error": str(e)}
